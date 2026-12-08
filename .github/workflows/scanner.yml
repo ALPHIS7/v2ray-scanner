@@ -2,6 +2,15 @@ name: Scan proxy configurations
 
 on:
   workflow_dispatch:
+    inputs:
+      workers:
+        description: Concurrent proxy tests (1-20)
+        required: false
+        default: '10'
+      repeats:
+        description: HTTP probes per proxy (1-5)
+        required: false
+        default: '2'
   schedule:
     - cron: '17 */6 * * *'
   push:
@@ -16,9 +25,8 @@ permissions:
 
 jobs:
   scan:
-    # Standard GitHub-hosted runners are free for public repositories.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 360
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -44,11 +52,12 @@ jobs:
 
       - name: Run scanner
         env:
-          REPEATS: '3'
-          REQUEST_TIMEOUT: '10'
-        run: python scanner.py
+          WORKERS: ${{ inputs.workers || '10' }}
+          REPEATS: ${{ inputs.repeats || '2' }}
+          REQUEST_TIMEOUT: '5'
+        run: python -u scanner.py
 
-      - name: Upload CSV results
+      - name: Upload CSV checkpoint and final results
         if: always()
         uses: actions/upload-artifact@v4
         with:
