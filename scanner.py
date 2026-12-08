@@ -263,22 +263,41 @@ def free_local_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def get_exit_ip(proxy_session: requests.Session) -> tuple[str, float]:
+
+def get_exit_ip(proxy_session):
     errors = []
-    for url in ("https://api.ipify.org?format=json", "https://api64.ipify.org?format=json", "https://ifconfig.me/ip"):
+
+    urls = (
+        "https://api.ipify.org?format=json",
+        "https://api64.ipify.org?format=json",
+        "https://ifconfig.me/ip",
+    )
+
+    for url in urls:
         started = time.perf_counter()
+
         try:
-            response = proxy_session.get(url, timeout=TIMEOUT)
+            response = proxy_session.get(url, timeout=5)
             response.raise_for_status()
+
             try:
                 ip = response.json().get("ip", "")
             except ValueError:
                 ip = response.text.strip()
+
             ipaddress.ip_address(ip)
-            return ip, round((time.perf_counter() - started) * 1000, 2)
+
+            elapsed = round((time.perf_counter() - started) * 1000, 2)
+            return ip, elapsed, ""
+
         except Exception as exc:
-            errors.append(f"{urlparse(url).hostname}: {type(exc).__name__}")
-    raise RuntimeError("egress IP lookup failed (" + ", ".join(errors) + ")")
+            errors.append(
+                f"{urlparse(url).hostname}: {type(exc).__name__}"
+            )
+
+    # IP lookup failure must not invalidate proxy connectivity.
+    return "", 0.0, " | ".join(errors)
+
 
 
 def test_one(index: int, link: str) -> dict:
@@ -309,7 +328,11 @@ def test_one(index: int, link: str) -> dict:
             }
             config_path.write_text(json.dumps(config), encoding="utf-8")
             with log_path.open("w", encoding="utf-8") as log_file:
-                proc = subprocess.Popen([XRAY, "run", "-c", str(config_path)], stdout=subprocess.DEVNULL, stderr=log_file)
+                proc = subprocess.Popen(
+                    [XRAY, "run", "-c", str(config_path)],
+                    stdout=log_file,
+                    stderr=log_file
+                )
                 ready = False
                 for _ in range(40):
                     if proc.poll() is not None:
@@ -330,9 +353,14 @@ def test_one(index: int, link: str) -> dict:
                 proxy_session.trust_env = False
                 proxy_session.proxies = {"http": f"socks5h://127.0.0.1:{local_port}", "https": f"socks5h://127.0.0.1:{local_port}"}
                 proxy_session.headers.update({"User-Agent": UA})
-                exit_ip, ip_ms = get_exit_ip(proxy_session)
+                exit_ip, ip_ms, ip_error = get_exit_ip(proxy_session)
+                
                 row["exit_ip"] = exit_ip
                 row["proxy_ip_lookup_ms"] = ip_ms
+                
+                if probe_errors:
+                    msg = "HTTP probes: " + ", ".join(probe_errors[:3])
+                    row["error"] = "; ".join(filter(None, [row["error"], msg]))
                 samples = []
                 probe_errors = []
                 for _ in range(REPEATS):
